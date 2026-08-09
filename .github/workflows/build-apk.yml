@@ -12,27 +12,75 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Get game files
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Extract game ZIP
-        run: |
-          mkdir game
-          unzip -q *.zip -d game
-          echo "Extracted files:"
-          find game -maxdepth 3 -type f | head -100
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
 
-      - name: Find Android project
-        id: android
+      - name: Find game ZIP
         run: |
-          GRADLEW=$(find game -type f -name gradlew | head -1)
-          if [ -z "$GRADLEW" ]; then
-            echo "ERROR: Android Gradle project not found."
+          ZIP=$(find . -maxdepth 2 -type f -name "*.zip" | head -1)
+
+          if [ -z "$ZIP" ]; then
+            echo "ERROR: No game ZIP found."
             exit 1
           fi
-          PROJECT_DIR=$(dirname "$GRADLEW")
-          echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
-          echo "Android project found at: $PROJECT_DIR"
+
+          echo "ZIP found: $ZIP"
+          echo "ZIP=$ZIP" >> "$GITHUB_ENV"
+
+      - name: Extract game
+        run: |
+          mkdir -p game
+          unzip -q "$ZIP" -d game
+
+          echo "Game files:"
+          find game -maxdepth 3 -type f | head -100
+
+      - name: Prepare web project
+        run: |
+          mkdir -p app
+
+          cp -r game/. app/ 2>/dev/null || true
+
+          if [ ! -f app/index.html ]; then
+            INDEX=$(find app -type f -name "index.html" | head -1)
+
+            if [ -n "$INDEX" ]; then
+              ROOT=$(dirname "$INDEX")
+              cp -r "$ROOT"/. app/
+            else
+              echo "ERROR: index.html not found."
+              exit 1
+            fi
+          fi
+
+          echo "Web project prepared:"
+          find app -maxdepth 2 -type f | head -100
+
+      - name: Install Capacitor
+        run: |
+          cd app
+          npm init -y
+          npm install @capacitor/core @capacitor/cli @capacitor/android
+
+      - name: Initialize Capacitor
+        run: |
+          cd app
+          npx cap init "Alphabet Learning Game" "com.wealtholaide.alphabetlearning" --web-dir=.
+
+      - name: Add Android platform
+        run: |
+          cd app
+          npx cap add android
+
+      - name: Sync Android project
+        run: |
+          cd app
+          npx cap sync android
 
       - name: Set up Java
         uses: actions/setup-java@v4
@@ -44,17 +92,13 @@ jobs:
         uses: android-actions/setup-android@v3
 
       - name: Build APK
-        working-directory: ${{ steps.android.outputs.project_dir }}
+        working-directory: app/android
         run: |
           chmod +x gradlew
           ./gradlew assembleDebug --stacktrace
-
-      - name: Find APK
-        run: |
-          find game -type f -name "*.apk" -print
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: Alphabet-Learning-APK
-          path: game/**/*.apk
+          path: app/android/app/build/outputs/apk/debug/*.apk
